@@ -1,4 +1,8 @@
+# Release configuration. Tag a version (git tag v1.2.3 && git push origin v1.2.3)
+# and .github/workflows/release.yml runs this.
 version: 2
+
+project_name: speck
 
 before:
   hooks:
@@ -14,12 +18,15 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X github.com/fiskeben/speck/command.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
   - formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [README.md]
 
 checksum:
   name_template: checksums.txt
@@ -30,3 +37,30 @@ changelog:
     exclude:
       - "^docs:"
       - "^test:"
+
+release:
+  prerelease: auto
+
+homebrew_casks:
+  - name: speck
+    binaries: [speck]
+    homepage: https://github.com/fiskeben/speck
+    description: A micro.blog command line client
+    repository:
+      owner: fiskeben
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    commit_author:
+      name: goreleaserbot
+      email: bot@goreleaser.com
+    commit_msg_template: "speck {{ .Tag }}"
+    # Pre-release tags (v1.0.0-rc1) publish a GitHub release but leave the tap alone.
+    skip_upload: auto
+    hooks:
+      post:
+        # The binaries aren't signed or notarized; without this, Gatekeeper
+        # refuses to run a quarantined download.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/speck"]
+          end

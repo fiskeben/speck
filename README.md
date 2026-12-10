@@ -6,13 +6,15 @@
 
 ### Install with `homebrew`
 
-You can install `speck` with
-[Homebrew](https://brew.sh)
-in two easy steps
-(given that you have Homebrew installed):
+You can install `speck` on macOS or Linux with
+[Homebrew](https://brew.sh):
 
-1. Add my tap: `brew tap fiskeben/homebrew-tap`
-1. Install `speck`: `brew install speck`
+```sh
+brew install fiskeben/tap/speck
+```
+
+The tap is updated automatically on every release, so `brew upgrade` keeps
+`speck` current.
 
 Don't forget to read the paragraph about configuration below.
 
@@ -35,8 +37,15 @@ Prebuilt binaries for Linux, macOS and Windows are attached to each
   [golangci-lint](https://golangci-lint.run) and
   `make vulncheck` runs [govulncheck](https://go.dev/doc/security/vuln/).
 
-Releases are built by [GoReleaser](https://goreleaser.com)
-when a `v*` tag is pushed.
+### Releasing
+
+Push a `v*` tag (`git tag v1.2.3 && git push origin v1.2.3`).
+GitHub Actions runs [GoReleaser](https://goreleaser.com), which publishes
+the GitHub release and updates the Homebrew cask in
+[fiskeben/homebrew-tap](https://github.com/fiskeben/homebrew-tap).
+Pre-release tags (e.g. `v1.2.0-rc1`) skip the tap.
+This needs a repository secret `HOMEBREW_TAP_GITHUB_TOKEN`: a fine-grained
+personal access token with *Contents: read and write* on `fiskeben/homebrew-tap`.
 
 ### Configuring `speck`
 
