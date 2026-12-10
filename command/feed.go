@@ -3,45 +3,42 @@ package command
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
-func timeline(cmd *cobra.Command, args []string) {
-	limitStr := cmd.Flag("limit").Value.String()
-	limit, err := strconv.Atoi(limitStr)
-	if err != nil {
-		fmt.Printf("Failed to parse limit '%s', falling back to limit to ten items (error: %s)\n", limitStr, err.Error())
-		limit = 10
-	}
-	listFeed(limit)
-}
+const defaultWidth = 80
 
-func listFeed(limit int) {
+func (a *app) timeline(cmd *cobra.Command, limit int) error {
+	client, err := a.api()
+	if err != nil {
+		return err
+	}
+
 	feed, err := client.GetPosts()
 	if err != nil {
-		fmt.Println("Error getting feed")
-		os.Exit(1)
+		return fmt.Errorf("get timeline: %w", err)
 	}
 
-	items := feed.Items[:limit]
-	width := terminalWidth()
-	line := strings.Repeat("-", width)
+	items := feed.Items
+	if limit >= 0 && limit < len(items) {
+		items = items[:limit]
+	}
+
+	out := cmd.OutOrStdout()
+	line := strings.Repeat("-", terminalWidth())
 
 	for i, item := range items {
-		p, err := newParser(item.ContentHTML)
+		content, err := htmlToText(item.ContentHTML)
 		if err != nil {
-			fmt.Printf("Failed to create HTML parser: %s\n", err.Error())
-			continue
+			return fmt.Errorf("parse post %d: %w", item.ID, err)
 		}
-		content := p.parse()
 		if i > 0 {
-			fmt.Printf("\n%s\n", line)
+			_, _ = fmt.Fprintf(out, "\n%s\n", line)
 		}
-		fmt.Printf("%s (%s) wrote:\n%s\nPosted at: %s\nURL: %s\nID: %d\n",
+		_, _ = fmt.Fprintf(out, "%s (%s) wrote:\n%s\nPosted at: %s\nURL: %s\nID: %d\n",
 			item.Author.Name,
 			item.Author.MicroblogProperties.Username,
 			content,
@@ -49,23 +46,13 @@ func listFeed(limit int) {
 			item.URL,
 			item.ID)
 	}
+	return nil
 }
 
 func terminalWidth() int {
-	cmd := exec.Command("stty", "size")
-	cmd.Stdin = os.Stdin
-	out, err := cmd.Output()
-	if err != nil {
-		return 100
+	width, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || width <= 0 {
+		return defaultWidth
 	}
-
-	data := strings.TrimSpace(string(out))
-	parts := strings.Split(data, " ")
-
-	width, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return 100
-	}
-
 	return width
 }

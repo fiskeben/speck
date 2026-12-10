@@ -2,32 +2,22 @@ package input
 
 import (
 	"fmt"
-	"io"
-	"io/ioutil"
 	"os"
 )
 
 // FileReader reads user input from a file.
 type FileReader struct {
-	reader io.Reader
+	path string
 }
 
-func newFileReader(fileName string) (Reader, error) {
-	reader, err := os.Open(fileName)
-	if err != nil {
-		return nil, fmt.Errorf("could not open file for reading")
-	}
-	return FileReader{
-		reader: reader,
-	}, nil
+func newFileReader(path string) Reader {
+	return FileReader{path: path}
 }
 
-func (f FileReader) Read() (*string, error) {
-	contents, err := ioutil.ReadAll(f.reader)
+func (f FileReader) Read() (string, error) {
+	contents, err := os.ReadFile(f.path)
 	if err != nil {
-		return nil, fmt.Errorf("unable to read input file: %s", err.Error())
+		return "", fmt.Errorf("read input file: %w", err)
 	}
-	res := string(contents)
-
-	return &res, nil
+	return string(contents), nil
 }

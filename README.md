@@ -16,16 +16,27 @@ in two easy steps
 
 Don't forget to read the paragraph about configuration below.
 
-### Building and installing manually
+### Install with `go install`
 
-The tool is written in Go and currently requires you to have Go installed
-in order to build the binary.
+With Go 1.26 or newer installed:
 
-`make build` will build the binary and put it in this folder.
+```sh
+go install github.com/fiskeben/speck@latest
+```
 
-Use `make install` to install `speck`. This will create an executable
-called `speck` and add it to your Go bin folder.
-Add the folder to your `$PATH` if you want.
+Prebuilt binaries for Linux, macOS and Windows are attached to each
+[GitHub release](https://github.com/fiskeben/speck/releases).
+
+### Building from source
+
+* `make build` builds the binary and puts it in this folder.
+* `make install` installs `speck` into your Go bin folder.
+* `make test` runs the tests, `make lint` runs
+  [golangci-lint](https://golangci-lint.run) and
+  `make vulncheck` runs [govulncheck](https://go.dev/doc/security/vuln/).
+
+Releases are built by [GoReleaser](https://goreleaser.com)
+when a `v*` tag is pushed.
 
 ### Configuring `speck`
 
@@ -42,14 +53,24 @@ token: your-token
 
 Save the file to either your home directory or current working directory.
 
+You can also set (or override) the values with the environment variables
+`SPECK_USERNAME` and `SPECK_TOKEN`.
+
+### Shell completion
+
+`speck completion <bash|zsh|fish|powershell>` prints a completion script
+for your shell. See `speck completion --help` for how to install it.
+
 ## Usage and features
 
-Currently `speck` is very limited.
-It can retrieve your timeline and create new posts.
+Currently `speck` is fairly limited.
+It can retrieve your timeline, create posts and replies,
+list your followers, (un)follow users and open timelines in a browser.
 
 ### Timeline
 
-Run `speck` without any parameters to get your timeline.
+Run `speck` without any parameters to get your timeline
+(`--limit`/`-l` sets how many posts to show, default 10).
 Pipe the output to `less` to better read it.
 
 ### Posting
@@ -60,10 +81,18 @@ and you can write your post there. When you save and exit the editor
 the post will be created on your micro blog.
 
 If what you wrote is longer than 280 characters,
-your editor will repoen and you need to make it shorter.
+your editor will reopen and you need to make it shorter.
+The editor is taken from `$VISUAL` or `$EDITOR` (arguments such as
+`code --wait` are supported).
 
 It's also possible to post something you already have on file,
-like so: `speck post <path/to/file>`
+like so: `speck post --from-file <path/to/file>`.
+Use `--save-as <path>` to keep a local copy and `--dry-run` to preview
+without publishing.
+
+### Replying
+
+`speck reply <post ID>` works like `speck post`. Post IDs are shown in the timeline.
 
 ## TODO and upcoming features
 
@@ -72,7 +101,7 @@ These are some of the features I want to add soon:
 * [x] Pass a file to `speck post` so that you can write posts independently from posting.
 * [x] A `--dry-run` flag.
 * [ ] Post display:
-  * [ ] Parsing/stripping HTML
+  * [x] Parsing/stripping HTML
   * [ ] Limiting output width to avoid super long lines of text
   * [ ] URL to photos.
 * [x] Adding help text to the editor (like `git commit`)
@@ -80,10 +109,10 @@ These are some of the features I want to add soon:
 * [ ] Multiple accounts.
 * [ ] Setup command that writes the `.speck.yml` config.
 * [ ] Implement more of the features from the API such as ~(un)following~, reading users' timelines etc.
-* [ ] Open user's micro.blog profile/timeline in a browser.
+* [x] Open user's micro.blog profile/timeline in a browser.
 * [ ] Don't be an "app" with lots of friendly, formatted output. Output should be possible to pipe to another program.
 * [ ] Use `stdin` as source for post text.
-* [ ] Some sort of CI/CD and ~Homebrew cask for easy installation~.
+* [x] Some sort of CI/CD and ~Homebrew cask for easy installation~.
 
 If you have any requests for new features or just want to give some feedback
 create an issue or reach out at [hi@ricco.me](mailto:hi@ricco.me).

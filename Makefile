@@ -1,21 +1,29 @@
-.PHONY: build
+BINARY  := speck
+VERSION ?= $(shell git describe --tags --always --dirty)
+LDFLAGS := -ldflags "-s -w -X github.com/fiskeben/speck/command.version=$(VERSION)"
 
-BINARY=speck
-VERSION=$(shell git describe --tags --always)
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 
-LD_FLAGS=-ldflags "-X 'github.com/fiskeben/speck/command.version=${VERSION}'"
+.PHONY: build test lint fmt vulncheck install clean
 
 build:
-	go build ${LD_FLAGS} -o speck *.go
+	go build -trimpath $(LDFLAGS) -o $(BINARY) .
 
 test:
-	go test ./...
+	go test -race ./...
+
+lint:
+	$(GOLANGCI_LINT) run
+
+fmt:
+	$(GOLANGCI_LINT) fmt
+
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 install:
-	go install
-
-release: test
-	go build ${LD_FLAGS} -o speck-${VERSION} *.go
+	go install -trimpath $(LDFLAGS) .
 
 clean:
-	@rm -f speck
+	rm -f $(BINARY)
+	rm -rf dist

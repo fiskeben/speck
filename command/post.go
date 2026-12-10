@@ -10,111 +10,96 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var postCommand = &cobra.Command{
-	Use:   "post",
-	Short: "Create a new post",
-	Long:  "Write a new post or supply one as a file and post it to Micro.blog",
-	Args:  cobra.NoArgs,
-	Run:   post,
+// composeOptions are the flags shared by commands that write a post.
+type composeOptions struct {
+	saveAs   string
+	fromFile string
 }
 
-var replyCommand = &cobra.Command{
-	Use:   "reply [post ID]",
-	Short: "Reply to a post",
-	Long:  "Post a reply to a given post by suppying the ID of the post to reply to.",
-	Args:  cobra.ExactArgs(1),
-	Run:   reply,
+func (o *composeOptions) addFlags(cmd *cobra.Command) {
+	cmd.Flags().StringVarP(&o.saveAs, "save-as", "s", "", "path to file to save the post to")
+	cmd.Flags().StringVarP(&o.fromFile, "from-file", "f", "", "path to file to read from instead of opening an editor")
 }
 
-var saveFile string
-
-var fromFile string
-
-func init() {
-	postCommand.Flags().StringVarP(&saveFile, "save-as", "s", "", "Path to file to save the post to")
-	postCommand.Flags().StringVarP(&fromFile, "from-file", "f", "", "Path to file to read from instead of opening an editor")
-
-	replyCommand.Flags().StringVarP(&saveFile, "save-as", "s", "", "Path to file to save the post to")
-	replyCommand.Flags().StringVarP(&fromFile, "from-file", "f", "", "Path to file to read from instead of opening an editor")
-}
-
-func post(cmd *cobra.Command, args []string) {
-	post, err := readPost(fromFile)
-	if err != nil {
-		fail(err)
-	}
-
-	if saveFile != "" {
-		if err := writePostToFile(saveFile, post); err != nil {
-			fail(err)
-		}
-	}
-
-	response, err := blog.Post(client, post, dryRun)
-	if err != nil {
-		fail(err)
-	}
-	fmt.Println(*response)
-}
-
-func reply(cmd *cobra.Command, args []string) {
-	replyTo, err := strconv.ParseInt(args[0], 10, 0)
-	if err != nil {
-		fail(fmt.Errorf("the ID '%v' does not seem to be a number", args[0]))
-	}
-
-	post, err := readPost(fromFile)
-	if err != nil {
-		fail(err)
-	}
-
-	if saveFile != "" {
-		if err := writePostToFile(saveFile, post); err != nil {
-			fail(err)
-		}
-	}
-
-	response, err := blog.Reply(client, replyTo, post, dryRun)
-	if err != nil {
-		fail(err)
-	}
-	fmt.Println(*response)
-}
-
-func readPost(fromFile string) (string, error) {
-	r, err := input.NewReader(fromFile)
-	if err != nil {
-		fail(err)
-	}
-
-	post, err := r.Read()
-
+// compose reads the post from a file or an editor and optionally saves a
+// local copy.
+func (o *composeOptions) compose() (string, error) {
+	text, err := input.NewReader(o.fromFile).Read()
 	if err != nil {
 		return "", err
 	}
 
-	if post == nil {
-		return "", fmt.Errorf("unable to post from file")
+	if o.saveAs != "" {
+		if err := os.WriteFile(o.saveAs, []byte(text), 0o644); err != nil {
+			return "", fmt.Errorf("save post: %w", err)
+		}
 	}
-
-	return *post, nil
+	return text, nil
 }
 
-func fail(reason error) {
-	fmt.Println(reason.Error())
-	os.Exit(2)
+func (a *app) postCommand() *cobra.Command {
+	var opts composeOptions
+
+	cmd := &cobra.Command{
+		Use:   "post",
+		Short: "Create a new post",
+		Long:  "Write a new post or supply one as a file and post it to Micro.blog",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, err := a.api()
+			if err != nil {
+				return err
+			}
+
+			text, err := opts.compose()
+			if err != nil {
+				return err
+			}
+
+			result, err := blog.Post(client, text, a.dryRun)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), result)
+			return nil
+		},
+	}
+	opts.addFlags(cmd)
+	return cmd
 }
 
-func writePostToFile(path, contents string) error {
-	file, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("Failed to create file '%s' to save post to: %s", path, err.Error())
-	}
+func (a *app) replyCommand() *cobra.Command {
+	var opts composeOptions
 
-	_, err = file.WriteString(contents)
-	if err != nil {
-		return fmt.Errorf("Failed to save post to file: %s", err.Error())
-	}
+	cmd := &cobra.Command{
+		Use:   "reply <post ID>",
+		Short: "Reply to a post",
+		Long:  "Post a reply to a given post by supplying the ID of the post to reply to.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			replyTo, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return fmt.Errorf("the ID %q does not seem to be a number", args[0])
+			}
 
-	return nil
+			client, err := a.api()
+			if err != nil {
+				return err
+			}
+
+			text, err := opts.compose()
+			if err != nil {
+				return err
+			}
+
+			result, err := blog.Reply(client, replyTo, text, a.dryRun)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), result)
+			return nil
+		},
+	}
+	opts.addFlags(cmd)
+	return cmd
 }

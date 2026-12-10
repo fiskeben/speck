@@ -1,22 +1,24 @@
 package input
 
 import (
-	"fmt"
-	"io/ioutil"
+	"errors"
 	"os"
 	"os/exec"
-	"strconv"
 	"testing"
 )
 
-var exitCode = "0"
-
-func fakeExecCommand(command string, args ...string) *exec.Cmd {
-	cs := []string{"-test.run=TestHelperProcess", "--", command}
-	cs = append(cs, args...)
-	cmd := exec.Command(os.Args[0], cs...)
-	cmd.Env = []string{"GO_WANT_HELPER_PROCESS=1", fmt.Sprintf("GO_WANT_EXIT_CODE=%s", exitCode)}
-	return cmd
+// fakeEditor returns an execCommand replacement that re-runs the test binary
+// as TestHelperProcess, which acts as the editor according to mode.
+func fakeEditor(t *testing.T, mode string) {
+	t.Helper()
+	t.Setenv("EDITOR", "fake-editor")
+	execCommand = func(command string, args ...string) *exec.Cmd {
+		cs := append([]string{"-test.run=TestHelperProcess", "--", command}, args...)
+		cmd := exec.Command(os.Args[0], cs...)
+		cmd.Env = []string{"GO_WANT_HELPER_PROCESS=1", "GO_HELPER_MODE=" + mode}
+		return cmd
+	}
+	t.Cleanup(func() { execCommand = exec.Command })
 }
 
 func TestHelperProcess(t *testing.T) {
@@ -24,59 +26,87 @@ func TestHelperProcess(t *testing.T) {
 		return
 	}
 
-	if exitCode := os.Getenv("GO_WANT_EXIT_CODE"); exitCode != "0" {
-		fmt.Printf("error code %s\n", exitCode)
-		code, _ := strconv.Atoi(exitCode)
-		os.Exit(code)
-	}
-
 	filename := os.Args[len(os.Args)-1]
-	bytes, err := ioutil.ReadFile(filename)
+	data, err := os.ReadFile(filename)
 	if err != nil {
-		fmt.Printf("Failed to open temp file for writing test post: %s", err.Error())
-		os.Exit(1)
+		os.Exit(3)
 	}
-	str := string(bytes)
-	str = "this is the result" + str
-	ioutil.WriteFile(filename, []byte(str), os.ModeAppend)
 
+	switch os.Getenv("GO_HELPER_MODE") {
+	case "fail":
+		os.Exit(1)
+	case "empty":
+		// Leave the file untouched: only the instructions remain.
+	default:
+		data = append([]byte("this is the result"), data...)
+	}
+
+	if err := os.WriteFile(filename, data, 0o600); err != nil {
+		os.Exit(4)
+	}
 	os.Exit(0)
 }
 
 func TestEditor_Read(t *testing.T) {
-	execCommand = fakeExecCommand
-	defer func() { execCommand = exec.Command }()
+	fakeEditor(t, "write")
 
-	expectedResult := "this is the result"
-
-	e, err := newEditor(nil)
+	got, err := NewReader("").Read()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	res, err := e.Read()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if *res != expectedResult {
-		t.Errorf("Output is different than expected ('%s' does not equal '%s')", *res, expectedResult)
+	if want := "this is the result"; got != want {
+		t.Errorf("Read() = %q, want %q", got, want)
 	}
 }
 
-func TestEditor_Read_Fail(t *testing.T) {
-	execCommand = fakeExecCommand
-	defer func() { execCommand = exec.Command }()
+func TestEditor_Read_EditorFails(t *testing.T) {
+	fakeEditor(t, "fail")
 
-	exitCode = "1"
+	if _, err := NewReader("").Read(); err == nil {
+		t.Fatal("expected an error when the editor exits with a non-zero code")
+	}
+}
 
-	e, err := newEditor(nil)
+func TestEditor_Read_Empty(t *testing.T) {
+	fakeEditor(t, "empty")
+
+	_, err := NewReader("").Read()
+	if !errors.Is(err, ErrEmptyPost) {
+		t.Fatalf("Read() error = %v, want %v", err, ErrEmptyPost)
+	}
+}
+
+func TestStripInstructions(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"no separator", "hello", "hello"},
+		{"with instructions", "hello" + instructions, "hello"},
+		{"only instructions", instructions, ""},
+		{"separator at start", separator + "\nrest", ""},
+		{"multi-line post", "line one\n\nline two\n" + instructions, "line one\n\nline two"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stripInstructions(tt.in); got != tt.want {
+				t.Errorf("stripInstructions() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEditorCommand(t *testing.T) {
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "code --wait")
+
+	got, err := editorCommand()
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	_, err = e.Read()
-	if err == nil {
-		t.Fatal(err)
+	if len(got) != 2 || got[0] != "code" || got[1] != "--wait" {
+		t.Errorf("editorCommand() = %q, want [code --wait]", got)
 	}
 }

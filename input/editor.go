@@ -1,135 +1,139 @@
 package input
 
 import (
+	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"os/exec"
 	"strings"
+	"unicode/utf8"
 )
 
-// Editor reads user input by opening an editor (as defined by $EDITOR with
-// fallback to vi).
-type Editor struct {
-	result  *string
-	warning *string
-}
+// MaxPostLength is the maximum number of characters in a post.
+const MaxPostLength = 280
 
-func newEditor(existingContent *string) (Reader, error) {
-	return Editor{
-		result: existingContent,
-	}, nil
-}
+const separator = "----------"
 
-func (e Editor) Read() (*string, error) {
-	for {
-		err := e.getPostFromUser()
-		if err != nil {
-			return nil, err
-		}
-		if e.result == nil {
-			return nil, fmt.Errorf("post is empty, nothing will be posted to micro.blog")
-		}
-
-		postStr := *e.result
-		if len(postStr) > 280 {
-			errorMessage := "The post is too long, please make it shorter."
-			e.warning = &errorMessage
-		} else {
-			return &postStr, nil
-		}
-	}
-}
-
-func (e *Editor) getPostFromUser() error {
-	fileContents := `
-----------
+const instructions = "\n" + separator + `
 Type your post above this line.
 The line and everything below it will be discarded before the post is published.
 `
-	if e.warning != nil {
-		fileContents = fmt.Sprintf("%s\n\nWarning: %s", fileContents, *e.warning)
-	}
 
-	if e.result != nil {
-		fileContents = *e.result + fileContents
-	}
+// ErrEmptyPost is returned when the user saved an empty post.
+var ErrEmptyPost = errors.New("post is empty, nothing will be posted to micro.blog")
 
-	tempFile, err := makeTemporaryFile(fileContents)
-	if err != nil {
-		return err
-	}
-
-	err = executeEditor(tempFile)
-	if err != nil {
-		return err
-	}
-
-	bytes, err := ioutil.ReadFile(tempFile.Name())
-	if err != nil {
-		return fmt.Errorf("failed to read temporary file: %s", err.Error())
-	}
-
-	if err = clearTemporaryFile(tempFile); err != nil {
-		fmt.Printf("Failed to clean up temporary file: %s\n", err.Error())
-	}
-
-	result := string(bytes)
-	separatorPos := strings.LastIndex(result, "----------")
-	if separatorPos > -1 {
-		result = result[:separatorPos-1]
-	}
-
-	if len(result) == 0 {
-		return nil
-	}
-
-	e.result = &result
-
-	return nil
+// Editor reads user input by opening an editor (as defined by $VISUAL or
+// $EDITOR with fallback to vi).
+type Editor struct {
+	draft string
 }
 
-func makeTemporaryFile(data string) (*os.File, error) {
-	tmpDir := os.TempDir()
-	tmpFile, err := ioutil.TempFile(tmpDir, "micro.blog.post.draft.")
-	if err != nil {
-		return nil, fmt.Errorf("Error %s while creating tempFile", err.Error())
-	}
-
-	_, err = tmpFile.WriteString(data)
-	if err != nil {
-		fmt.Printf("Failed to write to temp file: %s\n", err.Error())
-	}
-
-	return tmpFile, nil
+func newEditor(draft string) Reader {
+	return &Editor{draft: draft}
 }
 
-func clearTemporaryFile(file *os.File) error {
-	return os.RemoveAll(file.Name())
+// Read opens the editor and returns the text the user wrote. The editor is
+// reopened until the post is short enough.
+func (e *Editor) Read() (string, error) {
+	var warning string
+	for {
+		post, err := e.edit(warning)
+		if err != nil {
+			return "", err
+		}
+		if post == "" {
+			return "", ErrEmptyPost
+		}
+
+		if n := utf8.RuneCountInString(post); n > MaxPostLength {
+			e.draft = post
+			warning = fmt.Sprintf("The post is too long (%d characters, max %d), please make it shorter.", n, MaxPostLength)
+			continue
+		}
+		return post, nil
+	}
+}
+
+func (e *Editor) edit(warning string) (string, error) {
+	contents := e.draft + instructions
+	if warning != "" {
+		contents += "\nWarning: " + warning + "\n"
+	}
+
+	path, err := writeTemporaryFile(contents)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(path) }()
+
+	if err := executeEditor(path); err != nil {
+		return "", err
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read temporary file: %w", err)
+	}
+
+	return stripInstructions(string(data)), nil
+}
+
+// stripInstructions removes the separator line and everything after it, as
+// well as surrounding whitespace.
+func stripInstructions(s string) string {
+	if i := strings.LastIndex(s, separator); i > -1 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+func writeTemporaryFile(data string) (string, error) {
+	f, err := os.CreateTemp("", "micro.blog.post.draft.*.md")
+	if err != nil {
+		return "", fmt.Errorf("create temporary file: %w", err)
+	}
+	if _, err := f.WriteString(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("write temporary file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("close temporary file: %w", err)
+	}
+	return f.Name(), nil
 }
 
 var execCommand = exec.Command
 
-func executeEditor(file *os.File) error {
-	editor := os.Getenv("EDITOR")
-	if editor == "" {
-		editor, err := exec.LookPath("vi")
-		if err != nil {
-			return fmt.Errorf("Error %s while looking up for %s", editor, "vi")
+// editorCommand returns the editor to run along with any arguments, e.g.
+// "code --wait".
+func editorCommand() ([]string, error) {
+	for _, env := range []string{"VISUAL", "EDITOR"} {
+		if fields := strings.Fields(os.Getenv(env)); len(fields) > 0 {
+			return fields, nil
 		}
 	}
+	vi, err := exec.LookPath("vi")
+	if err != nil {
+		return nil, fmt.Errorf("no editor found: set $EDITOR (%w)", err)
+	}
+	return []string{vi}, nil
+}
 
-	cmd := execCommand(editor, file.Name())
+func executeEditor(path string) error {
+	editor, err := editorCommand()
+	if err != nil {
+		return err
+	}
+
+	args := append(editor[1:], path)
+	cmd := execCommand(editor[0], args...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	err := cmd.Start()
-	if err != nil {
-		return fmt.Errorf("start failed: %s", err.Error())
-	}
-	err = cmd.Wait()
-	if err != nil {
-		return fmt.Errorf("could not wait for editor to finish: %s", err.Error())
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("run editor %q: %w", editor[0], err)
 	}
 	return nil
 }

@@ -1,38 +1,94 @@
 package blog
 
 import (
-	"fmt"
-	"net/url"
+	"errors"
+	"strings"
 	"testing"
+
+	"github.com/fiskeben/microdotblog"
 )
 
-type posterMock struct {
-	result *url.URL
+var errAPI = errors.New("api failure")
+
+type clientMock struct {
+	url     string
+	err     error
+	calls   int
+	replyTo int64
+	message string
 }
 
-func (p posterMock) Post(message string) (*url.URL, error) {
-	if p.result == nil {
-		return nil, fmt.Errorf("Posting failed")
+func (c *clientMock) Post(message string) (*microdotblog.Post, error) {
+	c.calls++
+	c.message = message
+	if c.err != nil {
+		return nil, c.err
 	}
-	return p.result, nil
+	return &microdotblog.Post{URL: c.url}, nil
 }
 
-func makePosterMock(result string) Poster {
-	u, _ := url.Parse(result)
-	return posterMock{
-		result: u,
-	}
+func (c *clientMock) Reply(ID int64, message string) (*microdotblog.Post, error) {
+	c.replyTo = ID
+	return c.Post(message)
 }
 
 func TestPost(t *testing.T) {
-	postData := "This is the post"
-	dryrun := false
+	const want = "https://example.micro.blog/2026/12/10/post.html"
+	mock := &clientMock{url: want}
 
-	mock := makePosterMock(postData)
-
-	_, err := Post(mock, postData, dryrun)
+	got, err := Post(mock, "This is the post", false)
 	if err != nil {
-		t.Fatal("Error posting", err.Error())
+		t.Fatalf("Post() error = %v", err)
+	}
+	if got != want {
+		t.Errorf("Post() = %q, want %q", got, want)
+	}
+	if mock.message != "This is the post" {
+		t.Errorf("posted message = %q", mock.message)
+	}
+}
+
+func TestPost_Error(t *testing.T) {
+	_, err := Post(&clientMock{err: errAPI}, "This is the post", false)
+	if !errors.Is(err, errAPI) {
+		t.Fatalf("Post() error = %v, want %v", err, errAPI)
+	}
+}
+
+func TestReply(t *testing.T) {
+	const want = "https://example.micro.blog/2026/12/10/reply.html"
+	mock := &clientMock{url: want}
+
+	got, err := Reply(mock, 42, "@someone hi", false)
+	if err != nil {
+		t.Fatalf("Reply() error = %v", err)
+	}
+	if got != want {
+		t.Errorf("Reply() = %q, want %q", got, want)
+	}
+	if mock.replyTo != 42 {
+		t.Errorf("replied to %d, want 42", mock.replyTo)
+	}
+}
+
+func TestDryRun(t *testing.T) {
+	mock := &clientMock{}
+
+	post, err := Post(mock, "hello", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := Reply(mock, 1, "hello", true)
+	if err != nil {
+		t.Fatal(err)
 	}
 
+	if mock.calls != 0 {
+		t.Errorf("client called %d times in dry run mode", mock.calls)
+	}
+	for _, got := range []string{post, reply} {
+		if !strings.Contains(got, "Dry run") || !strings.Contains(got, "hello") {
+			t.Errorf("unexpected dry run output: %q", got)
+		}
+	}
 }

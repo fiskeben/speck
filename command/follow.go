@@ -2,57 +2,74 @@ package command
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
-var followersCommand = &cobra.Command{
-	Use:   "followers",
-	Short: "Get a list of your followers",
-	Long:  "Lists your followers as [username] [real name]",
-	Run:   followers,
-}
+func (a *app) followersCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "followers",
+		Short: "Get a list of your followers",
+		Long:  "Lists your followers as [username] [real name]",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, err := a.api()
+			if err != nil {
+				return err
+			}
+			username, err := a.username()
+			if err != nil {
+				return err
+			}
 
-var followCommand = &cobra.Command{
-	Use:   "follow [username]",
-	Short: "Start following another user",
-	Long:  "Start following the specified user",
-	Run:   follow,
-}
+			followers, err := client.Followers(username)
+			if err != nil {
+				return fmt.Errorf("get followers: %w", err)
+			}
 
-var unfollowCommand = &cobra.Command{
-	Use:   "unfollow [username]",
-	Short: "Stop following a user",
-	Long:  "Stop following the specified user",
-	Run:   unfollow,
-}
-
-func followers(cmd *cobra.Command, args []string) {
-	followers, err := client.Followers(viper.GetString("username"))
-	if err != nil {
-		fmt.Printf("Error getting list of followers: %s\n", err.Error())
-		os.Exit(1)
-	}
-
-	for _, follower := range followers {
-		fmt.Printf("%s %s\n", follower.Username, follower.Name)
+			out := cmd.OutOrStdout()
+			for _, f := range followers {
+				_, _ = fmt.Fprintf(out, "%s %s\n", f.Username, f.Name)
+			}
+			return nil
+		},
 	}
 }
 
-func follow(cmd *cobra.Command, args []string) {
-	username := args[0]
-	if err := client.Follow(username); err != nil {
-		fmt.Printf("Could not follow %s: %s\n", username, err.Error())
-		os.Exit(2)
+func (a *app) followCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "follow <username>",
+		Short: "Start following another user",
+		Long:  "Start following the specified user",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			client, err := a.api()
+			if err != nil {
+				return err
+			}
+			if err := client.Follow(args[0]); err != nil {
+				return fmt.Errorf("follow %s: %w", args[0], err)
+			}
+			return nil
+		},
 	}
 }
 
-func unfollow(cmd *cobra.Command, args []string) {
-	username := args[0]
-	if err := client.Unfollow(username); err != nil {
-		fmt.Printf("Could not unfollow %s: %s\n", username, err.Error())
-		os.Exit(2)
+func (a *app) unfollowCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "unfollow <username>",
+		Short: "Stop following a user",
+		Long:  "Stop following the specified user",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			client, err := a.api()
+			if err != nil {
+				return err
+			}
+			if err := client.Unfollow(args[0]); err != nil {
+				return fmt.Errorf("unfollow %s: %w", args[0], err)
+			}
+			return nil
+		},
 	}
 }
