@@ -2,6 +2,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,20 +17,49 @@ import (
 // -ldflags "-X github.com/fiskeben/speck/command.version=...".
 var version string
 
+// microblog is the part of the micro.blog API that speck uses.
+// *microdotblog.Client implements it.
+type microblog interface {
+	Timeline(ctx context.Context) (*api.Feed, error)
+	Following(ctx context.Context, username string) ([]api.User, error)
+	Follow(ctx context.Context, username string) error
+	Unfollow(ctx context.Context, username string) error
+	Publish(ctx context.Context, content string) (string, error)
+	Reply(ctx context.Context, id int64, text string) error
+}
+
 // app holds the state shared by all commands.
 type app struct {
 	config *viper.Viper
 	dryRun bool
 
 	// newClient creates the micro.blog API client. Replaced in tests.
-	newClient func(token string) api.APIClient
-	client    api.APIClient
+	newClient func(token string) microblog
+	client    microblog
 }
 
-// Execute runs the speck command line interface.
-func Execute() error {
-	a := &app{newClient: api.NewAPIClient}
-	return a.rootCommand().Execute()
+func newAPIClient(token string) microblog {
+	return api.New(token, api.WithUserAgent("speck/"+resolveVersion()))
+}
+
+// Execute runs the speck command line interface. Cancelling ctx aborts
+// requests in flight.
+func Execute(ctx context.Context) error {
+	a := &app{newClient: newAPIClient}
+	return explain(a.rootCommand().ExecuteContext(ctx))
+}
+
+// explain adds a hint to errors where the fix is not obvious from the
+// API's response.
+func explain(err error) error {
+	switch {
+	case errors.Is(err, api.ErrUnauthorized):
+		return fmt.Errorf("%w (check the token in ~/.speck.yml or SPECK_TOKEN)", err)
+	case errors.Is(err, context.Canceled):
+		return errors.New("interrupted")
+	default:
+		return err
+	}
 }
 
 func (a *app) rootCommand() *cobra.Command {
@@ -57,6 +87,7 @@ func (a *app) rootCommand() *cobra.Command {
 	root.AddCommand(
 		a.postCommand(),
 		a.replyCommand(),
+		a.followingCommand(),
 		a.followersCommand(),
 		a.followCommand(),
 		a.unfollowCommand(),
@@ -101,7 +132,7 @@ func (a *app) username() (string, error) {
 }
 
 // api returns a client for the micro.blog API, creating it on first use.
-func (a *app) api() (api.APIClient, error) {
+func (a *app) api() (microblog, error) {
 	if a.client != nil {
 		return a.client, nil
 	}

@@ -2,48 +2,48 @@
 package blog
 
 import (
+	"context"
 	"fmt"
-
-	"github.com/fiskeben/microdotblog"
 )
 
 // Poster defines how to post.
 type Poster interface {
-	Post(message string) (*microdotblog.Post, error)
+	Publish(ctx context.Context, content string) (string, error)
 }
 
 // Replyer defines how to reply to other messages.
 type Replyer interface {
-	Reply(id int64, message string) (*microdotblog.Post, error)
+	Reply(ctx context.Context, id int64, text string) error
 }
 
-// Post publishes message to micro.blog and returns the URL of the new post.
-// In dry run mode nothing is published and a preview is returned instead.
-func Post(client Poster, message string, dryRun bool) (string, error) {
+// Post publishes message to micro.blog and returns the URL of the new post,
+// or an empty string if the server did not report one. In dry run mode
+// nothing is published and a preview is returned instead.
+func Post(ctx context.Context, client Poster, message string, dryRun bool) (string, error) {
 	if dryRun {
 		return dryRunPreview(message), nil
 	}
 
-	post, err := client.Post(message)
+	url, err := client.Publish(ctx, message)
 	if err != nil {
 		return "", fmt.Errorf("publish post: %w", err)
 	}
-	return post.URL, nil
+	return url, nil
 }
 
-// Reply posts message as a reply to the post identified by id and returns
-// the URL of the reply. In dry run mode nothing is published and a preview is
-// returned instead.
-func Reply(client Replyer, id int64, message string, dryRun bool) (string, error) {
+// Reply posts message as a reply to the post identified by id. In dry run
+// mode nothing is published and a preview is returned; otherwise the
+// returned string is empty because micro.blog does not report the URL of
+// replies.
+func Reply(ctx context.Context, client Replyer, id int64, message string, dryRun bool) (string, error) {
 	if dryRun {
 		return dryRunPreview(message), nil
 	}
 
-	post, err := client.Reply(id, message)
-	if err != nil {
+	if err := client.Reply(ctx, id, message); err != nil {
 		return "", fmt.Errorf("publish reply to %d: %w", id, err)
 	}
-	return post.URL, nil
+	return "", nil
 }
 
 func dryRunPreview(post string) string {

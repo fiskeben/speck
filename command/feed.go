@@ -17,7 +17,7 @@ func (a *app) timeline(cmd *cobra.Command, limit int) error {
 		return err
 	}
 
-	feed, err := client.GetPosts()
+	feed, err := client.Timeline(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("get timeline: %w", err)
 	}

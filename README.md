@@ -74,7 +74,7 @@ for your shell. See `speck completion --help` for how to install it.
 
 Currently `speck` is fairly limited.
 It can retrieve your timeline, create posts and replies,
-list your followers, (un)follow users and open timelines in a browser.
+list the users you follow, (un)follow users and open timelines in a browser.
 
 ### Timeline
 

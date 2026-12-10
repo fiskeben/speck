@@ -2,6 +2,10 @@ package command
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,33 +14,44 @@ import (
 	api "github.com/fiskeben/microdotblog"
 )
 
-// fakeClient implements the parts of api.APIClient used by speck. Calling
-// any other method panics via the nil embedded interface.
-type fakeClient struct {
-	api.APIClient
+// The real client must satisfy speck's interface.
+var _ microblog = (*api.Client)(nil)
 
+// fakeClient is an in-memory micro.blog.
+type fakeClient struct {
 	feed      *api.Feed
-	followers []api.User
+	following []api.User
 	posted    []string
 	followed  []string
+	err       error
 }
 
-func (f *fakeClient) GetPosts() (*api.Feed, error) { return f.feed, nil }
+func (f *fakeClient) Timeline(context.Context) (*api.Feed, error) { return f.feed, f.err }
 
-func (f *fakeClient) Followers(string) ([]api.User, error) { return f.followers, nil }
+func (f *fakeClient) Following(context.Context, string) ([]api.User, error) {
+	return f.following, f.err
+}
 
-func (f *fakeClient) Follow(username string) error {
+func (f *fakeClient) Follow(_ context.Context, username string) error {
 	f.followed = append(f.followed, username)
-	return nil
+	return f.err
 }
 
-func (f *fakeClient) Post(message string) (*api.Post, error) {
-	f.posted = append(f.posted, message)
-	return &api.Post{URL: "https://example.com/new"}, nil
+func (f *fakeClient) Unfollow(context.Context, string) error { return f.err }
+
+func (f *fakeClient) Publish(_ context.Context, content string) (string, error) {
+	f.posted = append(f.posted, content)
+	return "https://example.com/new", f.err
 }
 
-// run executes speck with args in an isolated environment and returns stdout.
-func run(t *testing.T, client *fakeClient, args ...string) (string, error) {
+func (f *fakeClient) Reply(_ context.Context, _ int64, text string) error {
+	f.posted = append(f.posted, text)
+	return f.err
+}
+
+// run executes speck with args in an isolated environment and returns its
+// output.
+func run(t *testing.T, client microblog, args ...string) (string, error) {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -44,7 +59,7 @@ func run(t *testing.T, client *fakeClient, args ...string) (string, error) {
 	t.Chdir(dir)
 
 	var gotToken string
-	a := &app{newClient: func(token string) api.APIClient {
+	a := &app{newClient: func(token string) microblog {
 		gotToken = token
 		return client
 	}}
@@ -54,7 +69,7 @@ func run(t *testing.T, client *fakeClient, args ...string) (string, error) {
 	root.SetOut(&out)
 	root.SetErr(&out)
 	root.SetArgs(args)
-	err := root.Execute()
+	err := explain(root.ExecuteContext(t.Context()))
 
 	if a.client != nil && gotToken != os.Getenv("SPECK_TOKEN") {
 		t.Errorf("client created with token %q", gotToken)
@@ -131,17 +146,40 @@ func TestConfigFile(t *testing.T) {
 	}
 }
 
-func TestFollowers(t *testing.T) {
+func TestFollowing(t *testing.T) {
 	t.Setenv("SPECK_TOKEN", "secret")
 	t.Setenv("SPECK_USERNAME", "me")
 
-	client := &fakeClient{followers: []api.User{{Username: "alice", Name: "Alice A"}, {Username: "bob", Name: "Bob B"}}}
-	out, err := run(t, client, "followers")
+	client := &fakeClient{following: []api.User{{Username: "alice", Name: "Alice A"}, {Username: "bob", Name: "Bob B"}}}
+	out, err := run(t, client, "following")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "alice Alice A\nbob Bob B\n"; out != want {
 		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestFollowersIsDeprecated(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+	t.Setenv("SPECK_USERNAME", "me")
+
+	client := &fakeClient{following: []api.User{{Username: "alice", Name: "Alice A"}}}
+	out, err := run(t, client, "followers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "deprecated") || !strings.Contains(out, "alice Alice A") {
+		t.Errorf("output = %q, want deprecation notice and the list", out)
+	}
+}
+
+func TestUnauthorizedHint(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "wrong")
+
+	_, err := run(t, &fakeClient{err: api.ErrUnauthorized})
+	if !errors.Is(err, api.ErrUnauthorized) || !strings.Contains(err.Error(), "SPECK_TOKEN") {
+		t.Fatalf("error = %v, want unauthorized with a hint", err)
 	}
 }
 
@@ -197,6 +235,95 @@ func TestPostDryRun(t *testing.T) {
 	}
 	if !strings.Contains(out, "Not yet") {
 		t.Errorf("dry run output missing post: %q", out)
+	}
+}
+
+func TestReply(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+
+	src := filepath.Join(t.TempDir(), "reply.md")
+	if err := os.WriteFile(src, []byte("@alice hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &fakeClient{}
+	out, err := run(t, client, "reply", "42", "-f", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.posted) != 1 || client.posted[0] != "@alice hi" {
+		t.Errorf("posted = %q", client.posted)
+	}
+	if strings.TrimSpace(out) != "Reply published." {
+		t.Errorf("output = %q", out)
+	}
+}
+
+// TestRealClient runs speck with the real microdotblog client against a
+// local server to check the requests it sends.
+func TestRealClient(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+	t.Setenv("SPECK_USERNAME", "me")
+
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path)
+		if auth := r.Header.Get("Authorization"); auth != "Bearer secret" {
+			t.Errorf("Authorization = %q", auth)
+		}
+		if ua := r.Header.Get("User-Agent"); !strings.HasPrefix(ua, "speck/") {
+			t.Errorf("User-Agent = %q", ua)
+		}
+		switch r.URL.Path {
+		case "/posts/all":
+			_, _ = w.Write([]byte(`{"items":[{"id":"7","content_html":"<p>hi</p>","author":{"name":"Alice","_microblog":{"username":"alice"}}}]}`))
+		case "/users/following/me":
+			_, _ = w.Write([]byte(`[{"username":"bob","name":"Bob B"}]`))
+		case "/micropub":
+			w.Header().Set("Location", "https://me.micro.blog/1.html")
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	newClient := func(token string) microblog {
+		return api.New(token, api.WithBaseURL(srv.URL), api.WithUserAgent("speck/"+resolveVersion()))
+	}
+	runReal := func(args ...string) string {
+		t.Helper()
+		dir := t.TempDir()
+		t.Setenv("HOME", dir)
+		t.Chdir(dir)
+		a := &app{newClient: newClient}
+		var out bytes.Buffer
+		root := a.rootCommand()
+		root.SetOut(&out)
+		root.SetArgs(args)
+		if err := root.ExecuteContext(t.Context()); err != nil {
+			t.Fatalf("speck %v: %v", args, err)
+		}
+		return out.String()
+	}
+
+	if out := runReal(); !strings.Contains(out, "Alice (alice) wrote:\nhi") {
+		t.Errorf("timeline output = %q", out)
+	}
+	if out := runReal("following"); out != "bob Bob B\n" {
+		t.Errorf("following output = %q", out)
+	}
+	src := filepath.Join(t.TempDir(), "post.md")
+	if err := os.WriteFile(src, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := runReal("post", "-f", src); strings.TrimSpace(out) != "https://me.micro.blog/1.html" {
+		t.Errorf("post output = %q", out)
+	}
+
+	want := []string{"GET /posts/all", "GET /users/following/me", "POST /micropub"}
+	if strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("requests = %q, want %q", got, want)
 	}
 }
 

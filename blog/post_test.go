@@ -1,11 +1,10 @@
 package blog
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/fiskeben/microdotblog"
 )
 
 var errAPI = errors.New("api failure")
@@ -18,25 +17,26 @@ type clientMock struct {
 	message string
 }
 
-func (c *clientMock) Post(message string) (*microdotblog.Post, error) {
+func (c *clientMock) Publish(_ context.Context, content string) (string, error) {
 	c.calls++
-	c.message = message
+	c.message = content
 	if c.err != nil {
-		return nil, c.err
+		return "", c.err
 	}
-	return &microdotblog.Post{URL: c.url}, nil
+	return c.url, nil
 }
 
-func (c *clientMock) Reply(id int64, message string) (*microdotblog.Post, error) {
+func (c *clientMock) Reply(ctx context.Context, id int64, text string) error {
 	c.replyTo = id
-	return c.Post(message)
+	_, err := c.Publish(ctx, text)
+	return err
 }
 
 func TestPost(t *testing.T) {
 	const want = "https://example.micro.blog/2026/12/10/post.html"
 	mock := &clientMock{url: want}
 
-	got, err := Post(mock, "This is the post", false)
+	got, err := Post(t.Context(), mock, "This is the post", false)
 	if err != nil {
 		t.Fatalf("Post() error = %v", err)
 	}
@@ -49,36 +49,42 @@ func TestPost(t *testing.T) {
 }
 
 func TestPost_Error(t *testing.T) {
-	_, err := Post(&clientMock{err: errAPI}, "This is the post", false)
+	_, err := Post(t.Context(), &clientMock{err: errAPI}, "This is the post", false)
 	if !errors.Is(err, errAPI) {
 		t.Fatalf("Post() error = %v, want %v", err, errAPI)
 	}
 }
 
 func TestReply(t *testing.T) {
-	const want = "https://example.micro.blog/2026/12/10/reply.html"
-	mock := &clientMock{url: want}
+	mock := &clientMock{}
 
-	got, err := Reply(mock, 42, "@someone hi", false)
+	got, err := Reply(t.Context(), mock, 42, "@someone hi", false)
 	if err != nil {
 		t.Fatalf("Reply() error = %v", err)
 	}
-	if got != want {
-		t.Errorf("Reply() = %q, want %q", got, want)
+	if got != "" {
+		t.Errorf("Reply() = %q, want empty", got)
 	}
-	if mock.replyTo != 42 {
-		t.Errorf("replied to %d, want 42", mock.replyTo)
+	if mock.replyTo != 42 || mock.message != "@someone hi" {
+		t.Errorf("replied %q to %d", mock.message, mock.replyTo)
+	}
+}
+
+func TestReply_Error(t *testing.T) {
+	_, err := Reply(t.Context(), &clientMock{err: errAPI}, 42, "hi", false)
+	if !errors.Is(err, errAPI) {
+		t.Fatalf("Reply() error = %v, want %v", err, errAPI)
 	}
 }
 
 func TestDryRun(t *testing.T) {
 	mock := &clientMock{}
 
-	post, err := Post(mock, "hello", true)
+	post, err := Post(t.Context(), mock, "hello", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply, err := Reply(mock, 1, "hello", true)
+	reply, err := Reply(t.Context(), mock, 1, "hello", true)
 	if err != nil {
 		t.Fatal(err)
 	}

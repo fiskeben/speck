@@ -56,9 +56,12 @@ func (a *app) postCommand() *cobra.Command {
 				return err
 			}
 
-			result, err := blog.Post(client, text, a.dryRun)
+			result, err := blog.Post(cmd.Context(), client, text, a.dryRun)
 			if err != nil {
 				return err
+			}
+			if result == "" {
+				result = "Post published."
 			}
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), result)
 			return nil
@@ -92,9 +95,12 @@ func (a *app) replyCommand() *cobra.Command {
 				return err
 			}
 
-			result, err := blog.Reply(client, replyTo, text, a.dryRun)
+			result, err := blog.Reply(cmd.Context(), client, replyTo, text, a.dryRun)
 			if err != nil {
 				return err
+			}
+			if result == "" {
+				result = "Reply published."
 			}
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), result)
 			return nil
