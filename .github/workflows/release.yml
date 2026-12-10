@@ -16,7 +16,7 @@ jobs:
           fetch-depth: 0 # changelog needs the full history and tags
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: stable
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"

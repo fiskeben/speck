@@ -14,20 +14,20 @@ func fakeEditor(t *testing.T, mode string) {
 	t.Setenv("EDITOR", "fake-editor")
 	execCommand = func(command string, args ...string) *exec.Cmd {
 		cs := append([]string{"-test.run=TestHelperProcess", "--", command}, args...)
-		cmd := exec.Command(os.Args[0], cs...)
+		cmd := exec.Command(os.Args[0], cs...) //nolint:gosec // G204: re-runs the test binary as a fake editor
 		cmd.Env = []string{"GO_WANT_HELPER_PROCESS=1", "GO_HELPER_MODE=" + mode}
 		return cmd
 	}
 	t.Cleanup(func() { execCommand = exec.Command })
 }
 
-func TestHelperProcess(t *testing.T) {
+func TestHelperProcess(_ *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
 		return
 	}
 
 	filename := os.Args[len(os.Args)-1]
-	data, err := os.ReadFile(filename)
+	data, err := os.ReadFile(filename) //nolint:gosec // G304: temp file passed in by the code under test
 	if err != nil {
 		os.Exit(3)
 	}
@@ -41,7 +41,7 @@ func TestHelperProcess(t *testing.T) {
 		data = append([]byte("this is the result"), data...)
 	}
 
-	if err := os.WriteFile(filename, data, 0o600); err != nil {
+	if err := os.WriteFile(filename, data, 0o600); err != nil { //nolint:gosec // G703: temp file passed in by the code under test
 		os.Exit(4)
 	}
 	os.Exit(0)

@@ -27,8 +27,8 @@ func (c *clientMock) Post(message string) (*microdotblog.Post, error) {
 	return &microdotblog.Post{URL: c.url}, nil
 }
 
-func (c *clientMock) Reply(ID int64, message string) (*microdotblog.Post, error) {
-	c.replyTo = ID
+func (c *clientMock) Reply(id int64, message string) (*microdotblog.Post, error) {
+	c.replyTo = id
 	return c.Post(message)
 }
 

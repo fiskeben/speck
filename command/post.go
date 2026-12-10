@@ -30,7 +30,7 @@ func (o *composeOptions) compose() (string, error) {
 	}
 
 	if o.saveAs != "" {
-		if err := os.WriteFile(o.saveAs, []byte(text), 0o644); err != nil {
+		if err := os.WriteFile(o.saveAs, []byte(text), 0o600); err != nil {
 			return "", fmt.Errorf("save post: %w", err)
 		}
 	}

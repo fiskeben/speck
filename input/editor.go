@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -70,7 +71,7 @@ func (e *Editor) edit(warning string) (string, error) {
 		return "", err
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: temp file created by writeTemporaryFile
 	if err != nil {
 		return "", fmt.Errorf("read temporary file: %w", err)
 	}
@@ -127,8 +128,9 @@ func executeEditor(path string) error {
 		return err
 	}
 
-	args := append(editor[1:], path)
-	cmd := execCommand(editor[0], args...)
+	args := append(slices.Clone(editor[1:]), path)
+	// The user chose this editor via $VISUAL/$EDITOR; running it is the point.
+	cmd := execCommand(editor[0], args...) //nolint:gosec // G204: user-configured editor
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

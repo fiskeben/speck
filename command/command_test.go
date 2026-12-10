@@ -174,7 +174,7 @@ func TestPostFromFile(t *testing.T) {
 	if strings.TrimSpace(out) != "https://example.com/new" {
 		t.Errorf("output = %q", out)
 	}
-	if data, err := os.ReadFile(saved); err != nil || string(data) != "Hello micro.blog" {
+	if data, err := os.ReadFile(saved); err != nil || string(data) != "Hello micro.blog" { //nolint:gosec // G304: path under t.TempDir()
 		t.Errorf("saved copy = %q, %v", data, err)
 	}
 }

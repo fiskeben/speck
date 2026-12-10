@@ -39,14 +39,16 @@ func profileURL(username string) string {
 	return "https://micro.blog/" + url.PathEscape(username)
 }
 
+// openBrowser opens url with the platform's URL handler. The command names are
+// fixed; url comes from profileURL, which path-escapes the username.
 func openBrowser(url string) error {
 	switch runtime.GOOS {
 	case "linux", "freebsd", "openbsd", "netbsd":
-		return exec.Command("xdg-open", url).Start()
+		return exec.Command("xdg-open", url).Start() //nolint:gosec // G204: fixed command, escaped URL
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start() //nolint:gosec // G204: fixed command, escaped URL
 	case "darwin":
-		return exec.Command("open", url).Start()
+		return exec.Command("open", url).Start() //nolint:gosec // G204: fixed command, escaped URL
 	default:
 		return fmt.Errorf("unsupported platform %q", runtime.GOOS)
 	}

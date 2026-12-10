@@ -14,7 +14,7 @@ type Poster interface {
 
 // Replyer defines how to reply to other messages.
 type Replyer interface {
-	Reply(ID int64, message string) (*microdotblog.Post, error)
+	Reply(id int64, message string) (*microdotblog.Post, error)
 }
 
 // Post publishes message to micro.blog and returns the URL of the new post.
@@ -31,17 +31,17 @@ func Post(client Poster, message string, dryRun bool) (string, error) {
 	return post.URL, nil
 }
 
-// Reply posts message as a reply to the post identified by ID and returns
+// Reply posts message as a reply to the post identified by id and returns
 // the URL of the reply. In dry run mode nothing is published and a preview is
 // returned instead.
-func Reply(client Replyer, ID int64, message string, dryRun bool) (string, error) {
+func Reply(client Replyer, id int64, message string, dryRun bool) (string, error) {
 	if dryRun {
 		return dryRunPreview(message), nil
 	}
 
-	post, err := client.Reply(ID, message)
+	post, err := client.Reply(id, message)
 	if err != nil {
-		return "", fmt.Errorf("publish reply to %d: %w", ID, err)
+		return "", fmt.Errorf("publish reply to %d: %w", id, err)
 	}
 	return post.URL, nil
 }
