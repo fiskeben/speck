@@ -2,6 +2,7 @@ package command
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 
@@ -18,13 +19,18 @@ type composeOptions struct {
 
 func (o *composeOptions) addFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&o.saveAs, "save-as", "s", "", "path to file to save the post to")
-	cmd.Flags().StringVarP(&o.fromFile, "from-file", "f", "", "path to file to read from instead of opening an editor")
+	cmd.Flags().StringVarP(&o.fromFile, "from-file", "f", "", `path to file to read from instead of opening an editor ("-" for standard input)`)
 }
 
-// compose reads the post from a file or an editor and optionally saves a
-// local copy.
-func (o *composeOptions) compose() (string, error) {
-	text, err := input.NewReader(o.fromFile).Read()
+// compose reads the post and optionally saves a local copy. The source is
+// --from-file if given, otherwise piped standard input, otherwise an editor.
+func (o *composeOptions) compose(stdin io.Reader) (string, error) {
+	source := o.fromFile
+	if source == "" && !isTerminal(stdin) {
+		source = input.Stdin
+	}
+
+	text, err := input.NewReader(source, stdin).Read()
 	if err != nil {
 		return "", err
 	}
@@ -43,15 +49,21 @@ func (a *app) postCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "post",
 		Short: "Create a new post",
-		Long:  "Write a new post or supply one as a file and post it to Micro.blog",
-		Args:  cobra.NoArgs,
+		Long: `Write a new post and publish it to micro.blog.
+
+The post is read from --from-file if given, otherwise from standard input
+if something is piped in, otherwise from your editor.`,
+		Example: `  speck post
+  speck post --from-file draft.md
+  echo "Hello from the command line" | speck post`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, err := a.api()
 			if err != nil {
 				return err
 			}
 
-			text, err := opts.compose()
+			text, err := opts.compose(cmd.InOrStdin())
 			if err != nil {
 				return err
 			}
@@ -77,8 +89,11 @@ func (a *app) replyCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reply <post ID>",
 		Short: "Reply to a post",
-		Long:  "Post a reply to a given post by supplying the ID of the post to reply to.",
-		Args:  cobra.ExactArgs(1),
+		Long: `Post a reply to a given post by supplying the ID of the post to reply to.
+
+Like "speck post", the reply is read from --from-file, piped standard input
+or your editor.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			replyTo, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil {
@@ -90,7 +105,7 @@ func (a *app) replyCommand() *cobra.Command {
 				return err
 			}
 
-			text, err := opts.compose()
+			text, err := opts.compose(cmd.InOrStdin())
 			if err != nil {
 				return err
 			}

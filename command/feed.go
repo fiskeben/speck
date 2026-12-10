@@ -2,6 +2,7 @@ package command
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -55,4 +56,11 @@ func terminalWidth() int {
 		return defaultWidth
 	}
 	return width
+}
+
+// isTerminal reports whether r is an interactive terminal. Readers that are
+// not files, such as buffers in tests, count as piped input.
+func isTerminal(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }

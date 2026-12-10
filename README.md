@@ -95,7 +95,16 @@ The editor is taken from `$VISUAL` or `$EDITOR` (arguments such as
 `code --wait` are supported).
 
 It's also possible to post something you already have on file,
-like so: `speck post --from-file <path/to/file>`.
+like so: `speck post --from-file <path/to/file>`,
+or to pipe the text in:
+
+```sh
+echo "Hello from the command line" | speck post
+fortune | speck post --dry-run
+```
+
+speck reads standard input whenever it isn't a terminal;
+`--from-file -` does the same explicitly.
 Use `--save-as <path>` to keep a local copy and `--dry-run` to preview
 without publishing.
 
@@ -120,7 +129,7 @@ These are some of the features I want to add soon:
 * [ ] Implement more of the features from the API such as ~(un)following~, reading users' timelines etc.
 * [x] Open user's micro.blog profile/timeline in a browser.
 * [ ] Don't be an "app" with lots of friendly, formatted output. Output should be possible to pipe to another program.
-* [ ] Use `stdin` as source for post text.
+* [x] Use `stdin` as source for post text.
 * [x] Some sort of CI/CD and ~Homebrew cask for easy installation~.
 
 If you have any requests for new features or just want to give some feedback

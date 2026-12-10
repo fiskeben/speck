@@ -50,7 +50,7 @@ func TestHelperProcess(_ *testing.T) {
 func TestEditor_Read(t *testing.T) {
 	fakeEditor(t, "write")
 
-	got, err := NewReader("").Read()
+	got, err := NewReader("", nil).Read()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestEditor_Read(t *testing.T) {
 func TestEditor_Read_EditorFails(t *testing.T) {
 	fakeEditor(t, "fail")
 
-	if _, err := NewReader("").Read(); err == nil {
+	if _, err := NewReader("", nil).Read(); err == nil {
 		t.Fatal("expected an error when the editor exits with a non-zero code")
 	}
 }
@@ -71,7 +71,7 @@ func TestEditor_Read_EditorFails(t *testing.T) {
 func TestEditor_Read_Empty(t *testing.T) {
 	fakeEditor(t, "empty")
 
-	_, err := NewReader("").Read()
+	_, err := NewReader("", nil).Read()
 	if !errors.Is(err, ErrEmptyPost) {
 		t.Fatalf("Read() error = %v, want %v", err, ErrEmptyPost)
 	}

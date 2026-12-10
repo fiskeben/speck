@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	api "github.com/fiskeben/microdotblog"
+
+	"github.com/fiskeben/speck/input"
 )
 
 // The real client must satisfy speck's interface.
@@ -53,28 +55,49 @@ func (f *fakeClient) Reply(_ context.Context, _ int64, text string) error {
 // output.
 func run(t *testing.T, client microblog, args ...string) (string, error) {
 	t.Helper()
+	return runIn(t, client, t.TempDir(), "", args...)
+}
 
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Chdir(dir)
+// runIn executes speck with home as the home and working directory and stdin
+// as standard input, and returns its output.
+func runIn(t *testing.T, client microblog, home, stdin string, args ...string) (string, error) {
+	t.Helper()
 
-	var gotToken string
-	a := &app{newClient: func(token string) microblog {
-		gotToken = token
-		return client
-	}}
+	t.Setenv("HOME", home)
+	t.Chdir(home)
+
+	a := &app{newClient: func(string) microblog { return client }}
 
 	var out bytes.Buffer
 	root := a.rootCommand()
+	root.SetIn(strings.NewReader(stdin))
 	root.SetOut(&out)
 	root.SetErr(&out)
 	root.SetArgs(args)
 	err := explain(root.ExecuteContext(t.Context()))
-
-	if a.client != nil && gotToken != os.Getenv("SPECK_TOKEN") {
-		t.Errorf("client created with token %q", gotToken)
-	}
 	return out.String(), err
+}
+
+func TestClientGetsConfiguredToken(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "from-env")
+
+	var gotToken string
+	a := &app{newClient: func(token string) microblog {
+		gotToken = token
+		return &fakeClient{feed: feedWith(1)}
+	}}
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Chdir(dir)
+	root := a.rootCommand()
+	root.SetOut(&bytes.Buffer{})
+	root.SetArgs(nil)
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if gotToken != "from-env" {
+		t.Errorf("client created with token %q, want from-env", gotToken)
+	}
 }
 
 func feedWith(n int) *api.Feed {
@@ -324,6 +347,45 @@ func TestRealClient(t *testing.T) {
 	want := []string{"GET /posts/all", "GET /users/following/me", "POST /micropub"}
 	if strings.Join(got, ", ") != strings.Join(want, ", ") {
 		t.Errorf("requests = %q, want %q", got, want)
+	}
+}
+
+func TestPostFromStdin(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+
+	for _, args := range [][]string{{"post"}, {"post", "-f", "-"}} {
+		client := &fakeClient{}
+		if _, err := runIn(t, client, t.TempDir(), "Hello from a pipe\n", args...); err != nil {
+			t.Fatalf("speck %v: %v", args, err)
+		}
+		if len(client.posted) != 1 || client.posted[0] != "Hello from a pipe" {
+			t.Errorf("speck %v posted %q", args, client.posted)
+		}
+	}
+}
+
+func TestPostEmptyStdin(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+
+	client := &fakeClient{}
+	_, err := runIn(t, client, t.TempDir(), "  \n", "post")
+	if !errors.Is(err, input.ErrEmptyStdin) {
+		t.Fatalf("error = %v, want %v", err, input.ErrEmptyStdin)
+	}
+	if len(client.posted) != 0 {
+		t.Errorf("posted %q", client.posted)
+	}
+}
+
+func TestReplyFromStdin(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+
+	client := &fakeClient{}
+	if _, err := runIn(t, client, t.TempDir(), "@alice piped reply", "reply", "42"); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.posted) != 1 || client.posted[0] != "@alice piped reply" {
+		t.Errorf("posted %q", client.posted)
 	}
 }
 
