@@ -92,6 +92,7 @@ func (a *app) rootCommand() *cobra.Command {
 		a.followCommand(),
 		a.unfollowCommand(),
 		a.openCommand(),
+		a.setupCommand(),
 	)
 
 	return root

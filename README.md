@@ -51,8 +51,18 @@ personal access token with *Contents: read and write* on `fiskeben/homebrew-tap`
 
 You need a token from micro.blog to use the tool.
 [Create a new token here](https://micro.blog/account/apps)
-and put it in a file called `.speck.yml`,
-along with your username, like this:
+and run:
+
+```sh
+speck setup
+```
+
+It asks for your username and token, checks the token with micro.blog
+and saves both to `~/.speck.yml` (readable only by you).
+Use `--force` to replace an existing config.
+
+You can also write the file yourself. Call it `.speck.yml`
+and put your username and token in it like this:
 
 ```yaml
 ---
@@ -125,7 +135,7 @@ These are some of the features I want to add soon:
 * [x] Adding help text to the editor (like `git commit`)
 * [x] Save the post locally as well as posting it to micro.blog.
 * [ ] Multiple accounts.
-* [ ] Setup command that writes the `.speck.yml` config.
+* [x] Setup command that writes the `.speck.yml` config.
 * [ ] Implement more of the features from the API such as ~(un)following~, reading users' timelines etc.
 * [x] Open user's micro.blog profile/timeline in a browser.
 * [ ] Don't be an "app" with lots of friendly, formatted output. Output should be possible to pipe to another program.
