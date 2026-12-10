@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -22,6 +23,22 @@ func readConfig(t *testing.T, path string) (username, token string) {
 	return a.config.GetString("username"), a.config.GetString("token")
 }
 
+// assertPrivate checks that path is readable only by its owner. Windows has
+// no Unix permission bits, so the check is skipped there.
+func assertPrivate(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("%s permissions = %o, want 600", path, perm)
+	}
+}
+
 func TestSetup(t *testing.T) {
 	t.Setenv("SPECK_TOKEN", "")
 	t.Setenv("SPECK_USERNAME", "")
@@ -36,13 +53,7 @@ func TestSetup(t *testing.T) {
 	if !strings.Contains(out, "Saved to "+path) {
 		t.Errorf("output = %q", out)
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Errorf("config permissions = %o, want 600", perm)
-	}
+	assertPrivate(t, path)
 	if u, tok := readConfig(t, path); u != "me" || tok != "secret-token" {
 		t.Errorf("config = %q/%q", u, tok)
 	}
@@ -69,10 +80,7 @@ func TestSetupRefusesToOverwrite(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".speck.yml")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("setup created a second config file")
 	}
-	info, _ := os.Stat(path)
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Errorf("config permissions = %o, want 600", perm)
-	}
+	assertPrivate(t, path)
 	if u, tok := readConfig(t, path); u != "new" || tok != "new-token" {
 		t.Errorf("config = %q/%q", u, tok)
 	}

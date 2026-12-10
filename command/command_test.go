@@ -51,6 +51,14 @@ func (f *fakeClient) Reply(_ context.Context, _ int64, text string) error {
 	return f.err
 }
 
+// setHome makes dir the home directory for the rest of the test.
+// os.UserHomeDir reads USERPROFILE on Windows and HOME elsewhere.
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
 // run executes speck with args in an isolated environment and returns its
 // output.
 func run(t *testing.T, client microblog, args ...string) (string, error) {
@@ -63,7 +71,7 @@ func run(t *testing.T, client microblog, args ...string) (string, error) {
 func runIn(t *testing.T, client microblog, home, stdin string, args ...string) (string, error) {
 	t.Helper()
 
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Chdir(home)
 
 	a := &app{newClient: func(string) microblog { return client }}
@@ -87,7 +95,7 @@ func TestClientGetsConfiguredToken(t *testing.T) {
 		return &fakeClient{feed: feedWith(1)}
 	}}
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setHome(t, dir)
 	t.Chdir(dir)
 	root := a.rootCommand()
 	root.SetOut(&bytes.Buffer{})
@@ -151,7 +159,7 @@ func TestConfigFile(t *testing.T) {
 	t.Setenv("SPECK_USERNAME", "")
 
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setHome(t, dir)
 	t.Chdir(dir)
 	if err := os.WriteFile(filepath.Join(dir, ".speck.yml"), []byte("---\nusername: me\ntoken: from-file\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -317,7 +325,7 @@ func TestRealClient(t *testing.T) {
 	runReal := func(args ...string) string {
 		t.Helper()
 		dir := t.TempDir()
-		t.Setenv("HOME", dir)
+		setHome(t, dir)
 		t.Chdir(dir)
 		a := &app{newClient: newClient}
 		var out bytes.Buffer
