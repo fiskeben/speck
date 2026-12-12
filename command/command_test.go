@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,12 @@ type fakeClient struct {
 	following []api.User
 	posted    []string
 	followed  []string
+	blogs     []api.Destination
 	err       error
+}
+
+func (f *fakeClient) Destinations(context.Context) ([]api.Destination, error) {
+	return f.blogs, f.err
 }
 
 func (f *fakeClient) Timeline(context.Context) (*api.Feed, error) { return f.feed, f.err }
@@ -41,7 +47,7 @@ func (f *fakeClient) Follow(_ context.Context, username string) error {
 
 func (f *fakeClient) Unfollow(context.Context, string) error { return f.err }
 
-func (f *fakeClient) Publish(_ context.Context, content string) (string, error) {
+func (f *fakeClient) Publish(_ context.Context, content string, _ ...api.PublishOption) (string, error) {
 	f.posted = append(f.posted, content)
 	return "https://example.com/new", f.err
 }
@@ -419,5 +425,86 @@ func TestHTMLToText(t *testing.T) {
 func TestProfileURL(t *testing.T) {
 	if got, want := profileURL("some user"), "https://micro.blog/some%20user"; got != want {
 		t.Errorf("profileURL() = %q, want %q", got, want)
+	}
+}
+
+func TestBlogs(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+
+	client := &fakeClient{blogs: []api.Destination{
+		{UID: "https://me.micro.blog/", Name: "me.example.com", Default: true},
+		{UID: "https://me-photos.micro.blog/", Name: "me-photos.micro.blog"},
+	}}
+	out, err := run(t, client, "blogs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://me.micro.blog/ me.example.com (default)\nhttps://me-photos.micro.blog/ me-photos.micro.blog\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+// TestPostToBlog checks which mp-destination the real client sends.
+func TestPostToBlog(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+
+	tests := []struct {
+		name   string
+		config string // SPECK_BLOG
+		args   []string
+		want   string // "" means no mp-destination
+	}{
+		{"account default", "", nil, ""},
+		{"from config", "https://config.micro.blog/", nil, "https://config.micro.blog/"},
+		{"from flag", "", []string{"--blog", "https://flag.micro.blog/"}, "https://flag.micro.blog/"},
+		{"flag overrides config", "https://config.micro.blog/", []string{"--blog", "https://flag.micro.blog/"}, "https://flag.micro.blog/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SPECK_BLOG", tt.config)
+
+			var form url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseForm(); err != nil {
+					t.Error(err)
+				}
+				form = r.PostForm
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			t.Cleanup(srv.Close)
+
+			client := api.New("secret", api.WithBaseURL(srv.URL))
+			args := append([]string{"post"}, tt.args...)
+			if _, err := runIn(t, client, t.TempDir(), "hello", args...); err != nil {
+				t.Fatal(err)
+			}
+			got, sent := form["mp-destination"]
+			if tt.want == "" && sent {
+				t.Errorf("sent mp-destination %q, want none", got)
+			}
+			if tt.want != "" && form.Get("mp-destination") != tt.want {
+				t.Errorf("mp-destination = %q, want %q", form.Get("mp-destination"), tt.want)
+			}
+		})
+	}
+}
+
+func TestExpiredBlogHint(t *testing.T) {
+	t.Setenv("SPECK_TOKEN", "secret")
+
+	expired := &api.APIError{
+		StatusCode: http.StatusBadRequest,
+		Body:       `{"error":"invalid_request","error_description":"Your hosted blog has expired. Please visit Micro.blog on the web to update your subscription."}`,
+	}
+	_, err := runIn(t, &fakeClient{err: expired}, t.TempDir(), "hello", "post")
+	if !errors.As(err, new(*api.APIError)) || !strings.Contains(err.Error(), "speck blogs") {
+		t.Fatalf("error = %v, want the API error with a hint about speck blogs", err)
+	}
+
+	other := &api.APIError{StatusCode: http.StatusBadRequest, Body: "content is missing"}
+	_, err = runIn(t, &fakeClient{err: other}, t.TempDir(), "hello", "post")
+	if err == nil || strings.Contains(err.Error(), "speck blogs") {
+		t.Fatalf("error = %v, want no hint for other bad requests", err)
 	}
 }

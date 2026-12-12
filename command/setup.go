@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	api "github.com/fiskeben/microdotblog"
@@ -24,9 +25,12 @@ func (a *app) setupCommand() *cobra.Command {
 		Long: `Asks for your micro.blog username and app token, checks that the token
 works and saves both to ~/.speck.yml.
 
+If your account has more than one blog, it also asks which one to post to.
+Press Enter to keep posting to the account's default blog.
+
 Create a token at https://micro.blog/account/apps.
-When standard input is not a terminal, the username and token are read as
-two lines, e.g. printf 'me\nTOKEN\n' | speck setup`,
+When standard input is not a terminal, the username, token and blog number
+are read as lines, e.g. printf 'me\nTOKEN\n' | speck setup`,
 		Args: cobra.NoArgs,
 		// Don't load the existing config: setup must work even if it is broken.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
@@ -57,7 +61,8 @@ two lines, e.g. printf 'me\nTOKEN\n' | speck setup`,
 			}
 
 			_, _ = fmt.Fprint(prompt, "Checking the token with micro.blog... ")
-			if _, err := a.newClient(token).Timeline(cmd.Context()); err != nil {
+			blogs, err := a.newClient(token).Destinations(cmd.Context())
+			if err != nil {
 				_, _ = fmt.Fprintln(prompt, "failed")
 				if errors.Is(err, api.ErrUnauthorized) {
 					// Not wrapped: the generic hint about ~/.speck.yml doesn't apply here.
@@ -67,7 +72,12 @@ two lines, e.g. printf 'me\nTOKEN\n' | speck setup`,
 			}
 			_, _ = fmt.Fprintln(prompt, "ok")
 
-			if err := writeConfig(path, username, token); err != nil {
+			blog, err := chooseBlog(prompt, lines, blogs)
+			if err != nil {
+				return err
+			}
+
+			if err := writeConfig(path, username, token, blog); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Saved to %s\n", path)
@@ -94,8 +104,45 @@ func configPath() (string, error) {
 	return filepath.Join(home, ".speck.yml"), nil
 }
 
-func writeConfig(path, username, token string) error {
-	data, err := yaml.Marshal(map[string]string{"username": username, "token": token})
+// chooseBlog asks which blog to post to when the account has more than one.
+// It returns the chosen blog's UID, or "" to keep posting to the account's
+// default blog. An empty answer or the end of the input keeps the default.
+func chooseBlog(prompt io.Writer, lines *bufio.Reader, blogs []api.Destination) (string, error) {
+	if len(blogs) < 2 {
+		return "", nil
+	}
+	_, _ = fmt.Fprintln(prompt, "Your account has several blogs:")
+	for i, b := range blogs {
+		line := fmt.Sprintf("  %d. %s", i+1, b.Name)
+		if b.Title != "" {
+			line += " (" + b.Title + ")"
+		}
+		if b.Default {
+			line += " [default]"
+		}
+		_, _ = fmt.Fprintln(prompt, line)
+	}
+	for {
+		answer, err := ask(prompt, lines, "Blog to post to (Enter for the default): ")
+		if err != nil {
+			return "", err
+		}
+		if answer == "" {
+			return "", nil
+		}
+		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(blogs) {
+			return blogs[n-1].UID, nil
+		}
+		_, _ = fmt.Fprintf(prompt, "Enter a number from 1 to %d.\n", len(blogs))
+	}
+}
+
+func writeConfig(path, username, token, blog string) error {
+	config := map[string]string{"username": username, "token": token}
+	if blog != "" {
+		config["blog"] = blog
+	}
+	data, err := yaml.Marshal(config)
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}

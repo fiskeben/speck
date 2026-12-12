@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	api "github.com/fiskeben/microdotblog"
 	"github.com/spf13/cobra"
@@ -24,8 +26,9 @@ type microblog interface {
 	Following(ctx context.Context, username string) ([]api.User, error)
 	Follow(ctx context.Context, username string) error
 	Unfollow(ctx context.Context, username string) error
-	Publish(ctx context.Context, content string) (string, error)
+	Publish(ctx context.Context, content string, opts ...api.PublishOption) (string, error)
 	Reply(ctx context.Context, id int64, text string) error
+	Destinations(ctx context.Context) ([]api.Destination, error)
 }
 
 // app holds the state shared by all commands.
@@ -55,11 +58,21 @@ func explain(err error) error {
 	switch {
 	case errors.Is(err, api.ErrUnauthorized):
 		return fmt.Errorf("%w (check the token in ~/.speck.yml or SPECK_TOKEN)", err)
+	case isExpiredBlog(err):
+		return fmt.Errorf("%w\nIf your account has more than one blog, this may be about another blog than the one you pay for. "+
+			"Run \"speck blogs\" to list them, then post with --blog or choose one with \"speck setup --force\"", err)
 	case errors.Is(err, context.Canceled):
 		return errors.New("interrupted")
 	default:
 		return err
 	}
+}
+
+// isExpiredBlog reports whether micro.blog refused a post because the
+// hosting for the blog it was sent to has lapsed.
+func isExpiredBlog(err error) bool {
+	apiErr, ok := errors.AsType[*api.APIError](err)
+	return ok && apiErr.StatusCode == http.StatusBadRequest && strings.Contains(apiErr.Body, "expired")
 }
 
 func (a *app) rootCommand() *cobra.Command {
@@ -92,6 +105,7 @@ func (a *app) rootCommand() *cobra.Command {
 		a.followCommand(),
 		a.unfollowCommand(),
 		a.openCommand(),
+		a.blogsCommand(),
 		a.setupCommand(),
 	)
 
@@ -99,7 +113,8 @@ func (a *app) rootCommand() *cobra.Command {
 }
 
 // loadConfig reads .speck.yml from the home directory or the current working
-// directory. Values can be overridden with SPECK_USERNAME and SPECK_TOKEN.
+// directory. Values can be overridden with SPECK_USERNAME, SPECK_TOKEN and
+// SPECK_BLOG.
 func (a *app) loadConfig() error {
 	if a.config != nil {
 		return nil

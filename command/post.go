@@ -44,7 +44,10 @@ func (o *composeOptions) compose(stdin io.Reader) (string, error) {
 }
 
 func (a *app) postCommand() *cobra.Command {
-	var opts composeOptions
+	var (
+		opts     composeOptions
+		blogFlag string
+	)
 
 	cmd := &cobra.Command{
 		Use:   "post",
@@ -52,10 +55,15 @@ func (a *app) postCommand() *cobra.Command {
 		Long: `Write a new post and publish it to micro.blog.
 
 The post is read from --from-file if given, otherwise from standard input
-if something is piped in, otherwise from your editor.`,
+if something is piped in, otherwise from your editor.
+
+The post goes to the blog given with --blog, otherwise to the blog set in
+~/.speck.yml, otherwise to your account's default blog. Run "speck blogs"
+to see the IDs of your blogs.`,
 		Example: `  speck post
   speck post --from-file draft.md
-  echo "Hello from the command line" | speck post`,
+  echo "Hello from the command line" | speck post
+  speck post --blog https://other.micro.blog/`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, err := a.api()
@@ -68,7 +76,11 @@ if something is piped in, otherwise from your editor.`,
 				return err
 			}
 
-			result, err := blog.Post(cmd.Context(), client, text, a.dryRun)
+			dest := blogFlag
+			if dest == "" {
+				dest = a.config.GetString("blog")
+			}
+			result, err := blog.Post(cmd.Context(), client, text, dest, a.dryRun)
 			if err != nil {
 				return err
 			}
@@ -80,6 +92,7 @@ if something is piped in, otherwise from your editor.`,
 		},
 	}
 	opts.addFlags(cmd)
+	cmd.Flags().StringVar(&blogFlag, "blog", "", `ID of the blog to post to, as listed by "speck blogs"`)
 	return cmd
 }
 

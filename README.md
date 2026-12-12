@@ -58,7 +58,9 @@ speck setup
 ```
 
 It asks for your username and token, checks the token with micro.blog
-and saves both to `~/.speck.yml` (readable only by you).
+and saves both to `~/.speck.yml`.
+If your account has more than one blog, it lists them and asks which one
+to post to; press Enter to keep your account's default blog.
 Use `--force` to replace an existing config.
 
 You can also write the file yourself. Call it `.speck.yml`
@@ -68,12 +70,14 @@ and put your username and token in it like this:
 ---
 username: your-micro-blog-username
 token: your-token
+# Optional: the blog to post to, as listed by `speck blogs`.
+blog: https://your-other-blog.micro.blog/
 ```
 
 Save the file to either your home directory or current working directory.
 
 You can also set (or override) the values with the environment variables
-`SPECK_USERNAME` and `SPECK_TOKEN`.
+`SPECK_USERNAME`, `SPECK_TOKEN` and `SPECK_BLOG`.
 
 ### Shell completion
 
@@ -118,6 +122,27 @@ speck reads standard input whenever it isn't a terminal;
 Use `--save-as <path>` to keep a local copy and `--dry-run` to preview
 without publishing.
 
+### Accounts with several blogs
+
+A micro.blog account can have more than one blog, for example a second
+blog on Micro.blog Premium or a blog someone else has added you to.
+New posts go to the account's default blog. `speck blogs` lists your blogs
+with their IDs:
+
+```sh
+$ speck blogs
+https://me.micro.blog/ me.example.com (default)
+https://me-photos.micro.blog/ me-photos.micro.blog
+```
+
+Post to another blog with `speck post --blog <ID>`, or set `blog` in
+`~/.speck.yml` (or run `speck setup --force` to choose one).
+The ID is the blog's `micro.blog` address even if it has its own domain.
+
+If posting fails with "Your hosted blog has expired" although your
+subscription is active, your default blog may be another blog than
+the one you pay for. Check with `speck blogs`.
+
 ### Replying
 
 `speck reply <post ID>` works like `speck post`. Post IDs are shown in the timeline.
@@ -135,6 +160,7 @@ These are some of the features I want to add soon:
 * [x] Adding help text to the editor (like `git commit`)
 * [x] Save the post locally as well as posting it to micro.blog.
 * [ ] Multiple accounts.
+* [x] Posting to accounts with several blogs.
 * [x] Setup command that writes the `.speck.yml` config.
 * [ ] Implement more of the features from the API such as ~(un)following~, reading users' timelines etc.
 * [x] Open user's micro.blog profile/timeline in a browser.
